@@ -107,6 +107,15 @@ jobs:
       - uses: actions/checkout@v7
       - run: bash test/bootc-host-setup.sh
 
+  test-rebase:
+    name: Test rebase script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --test test/rebase.test.js
+
   test-setup-rust:
     name: Test setup-rust
     runs-on: ubuntu-latest

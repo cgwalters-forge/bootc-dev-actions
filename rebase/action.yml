@@ -1,0 +1,17 @@
+name: 'Rebase'
+description: 'Rebase a pull request onto its base branch on a /rebase comment'
+inputs:
+  token:
+    description: >
+      Token used for the API calls and the push. Pushes made with
+      GITHUB_TOKEN do not trigger CI on the new head; use a GitHub App token.
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: 'composite'
+  steps:
+    - name: Rebase
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+      run: node "$GITHUB_ACTION_PATH/rebase.js"
