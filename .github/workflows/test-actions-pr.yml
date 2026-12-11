@@ -214,6 +214,15 @@ jobs:
           result="$(podman run --rm "${LOCAL_IMAGE}" cat /custom.txt)"
           test "${result}" = "custom"
 
+  test-release:
+    name: Test release workflow script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: node --test release/release.test.mjs
+
   test-required-checks:
     name: Test required-checks
     runs-on: ubuntu-slim

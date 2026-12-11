@@ -1,0 +1,146 @@
+# Reusable release workflow: prepares a draft release PR when called from a
+# manual or scheduled run, and publishes it when called from a push to the
+# default branch. See release/README.md for the hook contract.
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      version-command:
+        description: 'Command printing the version at the checked-out commit'
+        required: true
+        type: string
+      bump-command:
+        description: 'Command writing the next version (lockfiles included); required to prepare'
+        required: false
+        type: string
+      package-command:
+        description: 'Optional command writing release assets to $RELEASE_ASSETS_DIR'
+        required: false
+        type: string
+      publish-command:
+        description: 'Optional idempotent command publishing the release elsewhere (e.g. a registry)'
+        required: false
+        type: string
+      tag-prefix:
+        description: 'Prefix of release tags'
+        required: false
+        type: string
+        default: 'v'
+      release-branch:
+        description: 'Reserved branch for the release PR'
+        required: false
+        type: string
+        default: 'release-pr'
+      label:
+        description: 'Label marking the release PR'
+        required: false
+        type: string
+        default: 'release'
+      runs-on:
+        description: 'Runner label'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+      immutability-app-client-id:
+        description: 'Client ID of a GitHub App installed on the repository, used only to check that immutable releases are enabled'
+        required: false
+        type: string
+    secrets:
+      immutability-app-private-key:
+        description: 'Private key of that GitHub App'
+        required: false
+
+jobs:
+  prepare:
+    if: contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name)
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: bootc-dev-release-prepare-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      RELEASE_BASE: ${{ github.event.repository.default_branch || github.ref_name }}
+    steps:
+      # GITHUB_TOKEN can't get Administration read; this token, scoped to the
+      # current repository, is used only for the immutable releases check.
+      - name: Generate App token for the immutability check
+        id: immutability
+        if: inputs.immutability-app-client-id != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.immutability-app-client-id }}
+          private-key: ${{ secrets.immutability-app-private-key }}
+          permission-administration: read
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_BASE }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: release-action
+          persist-credentials: false
+      - name: Prepare release PR
+        working-directory: src
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_IMMUTABILITY_TOKEN: ${{ steps.immutability.outputs.token }}
+          RELEASE_TAG_PREFIX: ${{ inputs.tag-prefix }}
+          RELEASE_BRANCH: ${{ inputs.release-branch }}
+          RELEASE_LABEL: ${{ inputs.label }}
+          RELEASE_BUMP_COMMAND: ${{ inputs.bump-command }}
+          RELEASE_VERSION_COMMAND: ${{ inputs.version-command }}
+        run: node ../release-action/release/release.mjs prepare
+
+  publish:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: write
+      pull-requests: read
+      # For registry trusted publishing (OIDC) in the publish hook.
+      id-token: write
+    # Keyed by commit: a group holds only one pending run, and a later push
+    # must not replace a pending publish.
+    concurrency:
+      group: bootc-dev-release-publish-${{ github.repository }}-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Generate App token for the immutability check
+        id: immutability
+        if: inputs.immutability-app-client-id != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.immutability-app-client-id }}
+          private-key: ${{ secrets.immutability-app-private-key }}
+          permission-administration: read
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: release-action
+          persist-credentials: false
+      - name: Publish release
+        working-directory: src
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_IMMUTABILITY_TOKEN: ${{ steps.immutability.outputs.token }}
+          RELEASE_BASE: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG_PREFIX: ${{ inputs.tag-prefix }}
+          RELEASE_BRANCH: ${{ inputs.release-branch }}
+          RELEASE_LABEL: ${{ inputs.label }}
+          RELEASE_VERSION_COMMAND: ${{ inputs.version-command }}
+          RELEASE_PACKAGE_COMMAND: ${{ inputs.package-command }}
+          RELEASE_PUBLISH_COMMAND: ${{ inputs.publish-command }}
+        run: node ../release-action/release/release.mjs publish
